@@ -15,8 +15,8 @@ PLUGIN = {
     "name": "gesture_control",
     "description": (
         "Start, stop, or check the status of Eidak webcam hand-gesture control. "
-        "Start it only when the user explicitly asks to turn on hand gesture "
-        "control: in mouse mode it moves and clicks the system pointer, so the "
+        "Start it only on explicit user action (the Controls button or a direct "
+        "request): in mouse mode it moves and clicks the system pointer, so the "
         "user should keep the AI Agent interface visible; the live camera appears as its "
         "dimmed central backdrop with a foreground stop control. Stop immediately when asked."
     ),

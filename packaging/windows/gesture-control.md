@@ -21,9 +21,10 @@ webcam is never opened by two AI Agent streams at once. This is an in-app camera
 backdrop, not a transparent desktop overlay. Configuration and logs are kept
 under `config\\gesture_control\\` in the per-user app data folder.
 
-Ask Jarvis to **start hand gesture control** (optionally in mouse or media mode),
-**stop gesture control**, or **check gesture-control status**. Stop it from the
-foreground HUD control or by asking Jarvis. The installer is per-user and
+Use **Controls → Start Hand Gesture** to open the live camera backdrop and turn
+on mouse control, or ask Jarvis to start it in mouse or media mode. Stop it with
+the foreground HUD control, the Controls button, or by asking Jarvis. The plugin
+is listed in **Plugins** and should be ON; no separate Eidak window is required. The installer is per-user and
 requires no administrator rights. On first launch, Jarvis still needs the user's
 Gemini API key and normal Windows webcam/microphone permissions. Validate the
 finished installer and camera interaction on Windows 10/11 with a real webcam
