@@ -34,8 +34,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
+      - name: Download source to a Windows-safe workspace
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "ai-agent-source.tar.gz"
+          $source = Join-Path $env:RUNNER_TEMP "ai-agent-source"
+          Invoke-WebRequest -Uri "https://codeload.github.com/$env:REPOSITORY/tar.gz/$env:SOURCE_SHA" -OutFile $archive
+          New-Item -ItemType Directory -Force -Path $source | Out-Null
+          tar.exe -xzf $archive -C $source --strip-components=1
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract source archive." }
 
       - name: Set up 64-bit Python 3.11
         uses: actions/setup-python@v5
@@ -45,14 +56,17 @@ jobs:
 
       - name: Install Inno Setup 6
         shell: pwsh
+        working-directory: ${{ runner.temp }}
         run: choco install innosetup --yes --no-progress
 
       - name: Build installer
         shell: cmd
+        working-directory: ${{ runner.temp }}\ai-agent-source
         run: packaging\windows\build_installer.bat
 
       - name: Verify installer exists
         shell: pwsh
+        working-directory: ${{ runner.temp }}\ai-agent-source
         run: |
           $installer = Get-Item "dist/AIAgentSetup.exe" -ErrorAction Stop
           if ($installer.Length -lt 1MB) {
@@ -64,6 +78,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AI-Agent-Windows-Installer
-          path: dist/AIAgentSetup.exe
+          path: ${{ runner.temp }}\ai-agent-source\dist\AIAgentSetup.exe
           if-no-files-found: error
           retention-days: 30
