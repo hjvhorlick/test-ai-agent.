@@ -26,7 +26,7 @@ on:
       - ".github/workflows/windows-installer.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -57,7 +57,7 @@ jobs:
       - name: Install Inno Setup 6
         shell: pwsh
         working-directory: ${{ runner.temp }}
-        run: choco install innosetup --yes --no-progress
+        run: choco install innosetup gh --yes --no-progress
 
       - name: Build installer
         shell: cmd
@@ -73,6 +73,22 @@ jobs:
             throw "Installer is unexpectedly small ($($installer.Length) bytes)."
           }
           Write-Host "Built $($installer.FullName) ($([math]::Round($installer.Length / 1MB, 1)) MiB)"
+
+      - name: Publish direct setup-file download
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 2 && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        working-directory: ${{ runner.temp }}\ai-agent-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TARGET: ${{ github.event.pull_request.base.sha }}
+        run: |
+          gh release view v1.0.0 --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload v1.0.0 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create v1.0.0 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --title "AI Agent 1.0.0" --notes "Windows installer for AI Agent. Built by the Windows GitHub Actions workflow." --target $env:RELEASE_TARGET
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish the GitHub Release asset." }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
