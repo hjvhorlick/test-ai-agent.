@@ -372,6 +372,18 @@ class JarvisUI:
         """Thread-safe: stop the live camera feed."""
         self._win.stop_camera_stream()
 
+    def start_gesture_camera(self, stop_callback, timeout: float = 4.0) -> bool:
+        """Use the integrated HUD backdrop for the gesture worker camera."""
+        return self._win.start_gesture_camera(stop_callback, timeout)
+
+    def show_gesture_camera_frame(self, data: bytes) -> None:
+        """Thread-safe: deliver a processed camera frame to the HUD backdrop."""
+        self._win.show_gesture_camera_frame(data)
+
+    def stop_gesture_camera(self) -> None:
+        """Restore the normal HUD background after gesture control stops."""
+        self._win.stop_gesture_camera()
+
     @property
     def assistant_name(self) -> str:
         return self._win._assistant_name
