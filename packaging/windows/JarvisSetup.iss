@@ -4,7 +4,7 @@
 [Setup]
 AppId={{90B4CA22-97B6-4E4B-B76B-9CE7E54AE38A}
 AppName=AI Agent
-AppVersion=1.0.0
+AppVersion=1.0.2
 AppPublisher=AI Agent
 DefaultDirName={localappdata}\Programs\AI Agent
 DefaultGroupName=AI Agent

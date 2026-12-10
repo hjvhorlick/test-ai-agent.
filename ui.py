@@ -103,6 +103,7 @@ class JarvisUI:
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         self._win = MainWindow(face_path)
+        self._win._gesture_tool_runner = self._run_gesture_control_tool
         self.root = _RootShim(self._app)
         self._win.show()
 
@@ -257,6 +258,17 @@ class JarvisUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def start_gesture_control_on_boot(self) -> None:
+        """Start the integrated hand controller once JarvisLive has wired tools."""
+        self._win.request_gesture_autostart()
+
+    def _run_gesture_control_tool(self, action: str, mode: str = "mouse") -> str:
+        """Run the discovered gesture plugin for the visible Controls button."""
+        runner = getattr(self, "run_tool", None)
+        if not callable(runner):
+            return "Gesture control is not ready yet; wait for AI Agent to finish starting."
+        return runner("gesture_control", {"action": action, "mode": mode})
 
     def wait_for_api_key(self):
         while not self._win._ready:

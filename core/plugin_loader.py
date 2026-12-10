@@ -72,6 +72,9 @@ class PluginRecord:
     # The plugin does something JARVIS already does itself (e.g. Torvis's
     # dev_agent): not loaded, and not a fault either.
     builtin: bool = False
+    user_created: bool = False
+    source_path: str = ""
+    always_on: bool = False
 
 
 class PluginRegistry:
@@ -86,11 +89,14 @@ class PluginRegistry:
         # which keeps every existing single-sink caller working unchanged.
         self._notify = notify or (lambda _msg: None)
 
+    def _enabled(self, name: str, rec: PluginRecord) -> bool:
+        return rec.always_on or get_plugin_enabled(name, default=not rec.user_created)
+
     # -- called by main.py at LiveConnectConfig build time --
     def get_tool_declarations(self) -> list[dict]:
         decls = []
         for name, rec in self._plugins.items():
-            if get_plugin_enabled(name):
+            if self._enabled(name, rec):
                 decl = {
                     "name": rec.name,
                     "description": rec.description,
@@ -121,7 +127,7 @@ class PluginRegistry:
         rec = self._plugins.get(name)
         if rec is None or not rec.valid:
             return f"Plugin '{name}' is not available."
-        if not get_plugin_enabled(name):
+        if not self._enabled(name, rec):
             return f"The '{name}' plugin is currently disabled."
         try:
             return _call_run(rec.run, parameters, player, session_memory) or "Done."
@@ -141,7 +147,7 @@ class PluginRegistry:
         seen: set[str] = set()
         out: list[dict] = []
         for name, rec in self._plugins.items():
-            if not rec.settings or not get_plugin_enabled(name):
+            if not rec.settings or not self._enabled(name, rec):
                 continue
             ns = rec.settings.get("namespace") or rec.name
             if ns in seen:
@@ -167,8 +173,10 @@ class PluginRegistry:
                 "file": rec.file,
                 "valid": rec.valid,
                 "error": rec.error,
-                "builtin": rec.builtin,
-                "enabled": get_plugin_enabled(rec.name) if rec.valid else False,
+                "builtin": rec.builtin or rec.always_on,
+                "user_created": rec.user_created,
+                "source_path": rec.source_path,
+                "enabled": self._enabled(rec.name, rec) if rec.valid else False,
             })
         return out
 
@@ -225,7 +233,8 @@ def _validate(module, filename: str) -> PluginRecord:
                          behavior=_opt_upper(plugin_meta.get("behavior"), _BEHAVIORS),
                          scheduling=_opt_upper(plugin_meta.get("scheduling"), _SCHEDULING),
                          tier=_opt_tier(plugin_meta.get("tier")),
-                         brief=_opt_text(plugin_meta.get("brief")))
+                         brief=_opt_text(plugin_meta.get("brief")),
+                         always_on=plugin_meta.get("always_on") is True)
 
 
 # The app's own top-level packages. Named explicitly rather than only probed on
@@ -305,36 +314,60 @@ def _load_error(path: Path, plugins_dir: Path, exc: Exception) -> str:
 
 def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
                       logger: Callable[[str], None] = print,
-                      notify: Callable[[str], None] | None = None) -> PluginRegistry:
+                      notify: Callable[[str], None] | None = None,
+                      extra_dirs: list[Path] | None = None) -> PluginRegistry:
     """
-    Scans plugins_dir for *.py files (skips files starting with '_', e.g. __init__.py,
-    _template.py, and any shared-helper modules an author prefixes with '_').
-    Import errors, validation errors, and name collisions are logged and the offending
-    file is skipped — they NEVER raise out of this function and never abort the scan
-    of remaining files.
+    Scans the bundled plugin directory and optional user skill directories.
+    Generated user skills are statically checked before import and default OFF;
+    ordinary plugins retain the existing default-ON behavior. Import/validation
+    errors and collisions are logged and skipped without aborting discovery.
     """
     plugins_dir.mkdir(parents=True, exist_ok=True)
     valid: dict[str, PluginRecord] = {}
     all_records: list[PluginRecord] = []
 
-    files = sorted(plugins_dir.glob("*.py"), key=lambda p: p.name)  # deterministic order
-    for path in files:
+    scan_roots = [(plugins_dir, False)]
+    for extra in extra_dirs or []:
+        extra.mkdir(parents=True, exist_ok=True)
+        scan_roots.append((extra, True))
+    files = [(p, is_user) for root, is_user in scan_roots
+             for p in sorted(root.glob("*.py"), key=lambda p: p.name)]
+    for path, user_created in files:
         if path.name.startswith("_"):
             continue
         try:
-            module_name = f"plugins.{path.stem}"
-            spec = importlib.util.spec_from_file_location(module_name, path)
-            if spec is None or spec.loader is None:
-                raise ImportError("could not build import spec")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[module_name] = module
-            try:
-                spec.loader.exec_module(module)
-            except Exception:
-                sys.modules.pop(module_name, None)
-                raise
+            module_name = f"_ai_agent_user_skill_{path.stem}" if user_created else f"plugins.{path.stem}"
+            if user_created:
+                # Check the exact bytes that will execute; avoid a check/load race.
+                from core.skill_safety import validate_skill_source
+                source = path.read_text(encoding="utf-8")
+                _, safety_error = validate_skill_source(source, expected_name=path.stem)
+                if safety_error:
+                    raise ValueError(safety_error)
+                module = type(sys)(module_name)
+                module.__file__ = str(path)
+                sys.modules[module_name] = module
+                try:
+                    exec(compile(source, str(path), "exec"), module.__dict__)
+                except Exception:
+                    sys.modules.pop(module_name, None)
+                    raise
+            else:
+                spec = importlib.util.spec_from_file_location(module_name, path)
+                if spec is None or spec.loader is None:
+                    raise ImportError("could not build import spec")
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[module_name] = module
+                try:
+                    spec.loader.exec_module(module)
+                except Exception:
+                    sys.modules.pop(module_name, None)
+                    raise
 
             rec = _validate(module, path.name)
+            rec.user_created = user_created
+            if user_created:
+                rec.always_on = False
 
             if rec.valid and rec.name in core_tool_names:
                 rec = PluginRecord(name=rec.name, file=path.name, builtin=True,
@@ -350,6 +383,8 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
                                 error=_load_error(path, plugins_dir, e))
             traceback.print_exc()
 
+        rec.user_created = user_created
+        rec.source_path = str(path) if user_created else ""
         all_records.append(rec)
         if rec.valid:
             valid[rec.name] = rec

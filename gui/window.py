@@ -110,6 +110,8 @@ class MainWindow(QMainWindow):
     _gesture_camera_sig = pyqtSignal(bool)  # Eidak camera backdrop on/off
     _gesture_frame_sig  = pyqtSignal(bytes) # processed Eidak frame → glass HUD background
     _gesture_stop_cb_sig = pyqtSignal(object)
+    _gesture_tool_result_sig = pyqtSignal(str, str)
+    _gesture_autostart_sig = pyqtSignal()
     _apps_sig       = pyqtSignal(list)       # Deck: the open apps, looked up off the UI thread
     _video_open_sig  = pyqtSignal(str, str, bool, str)  # video, title, muted, audio
     _image_open_sig  = pyqtSignal(str, str)   # still picture on the HUD: path, title
@@ -428,6 +430,8 @@ class MainWindow(QMainWindow):
         self._gesture_camera_sig.connect(self._on_gesture_camera)
         self._gesture_frame_sig.connect(self._on_gesture_camera_frame)
         self._gesture_stop_cb_sig.connect(self._set_gesture_camera_stop_callback)
+        self._gesture_tool_result_sig.connect(self._on_gesture_tool_result)
+        self._gesture_autostart_sig.connect(self._auto_start_gesture_control)
         self._wake_btns_sig.connect(self._refresh_wake_btns)
         self._video_open_sig.connect(self._on_video_open)
         self._image_open_sig.connect(self._on_image_open)
@@ -445,21 +449,25 @@ class MainWindow(QMainWindow):
         self._cam_done.set()
         self._cam_thread = None
         self._gesture_camera_active = False
+        self._gesture_camera_ready = False
         self._gesture_camera_stop_callback = None
+        self._gesture_tool_runner = None
+        self._gesture_command_pending = False
+        self._gesture_pending_action = ""
         self._gesture_preview_was_visible = False
 
         # Camera preview overlay (child of central widget, positioned in resizeEvent)
         self._cam_preview = _CameraPreview(self.centralWidget())
-        self._gesture_stop_btn = QPushButton("✕  STOP GESTURE CONTROL", self.centralWidget())
-        self._gesture_stop_btn.setFont(hud_font(8, QFont.Weight.Bold))
-        self._gesture_stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._gesture_stop_btn.setStyleSheet(f"""
-            QPushButton {{ color: {C.TEXT}; background: rgba(5, 14, 24, 220);
-                          border: 1px solid {C.PRI}; border-radius: 8px; padding: 6px 10px; }}
-            QPushButton:hover {{ color: {C.PRI}; background: rgba(5, 14, 24, 245); }}
-        """)
-        self._gesture_stop_btn.clicked.connect(self._request_gesture_camera_stop)
-        self._gesture_stop_btn.hide()
+        self._gesture_status_btn = QPushButton("✋  GESTURES: WAITING", self.centralWidget())
+        self._gesture_status_btn.setFont(hud_font(8, QFont.Weight.Bold))
+        self._gesture_status_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._gesture_status_btn.setStyleSheet(
+            f"color: {C.PRI}; background: rgba(5, 14, 24, 230); "
+            f"border: 1px solid {C.PRI}; border-radius: 8px; padding: 6px 10px;")
+        self._gesture_status_btn.setToolTip(
+            "Built-in hand control starts automatically when AI Agent is ready. "
+            "Click here or use Controls to pause or restart it.")
+        self._gesture_status_btn.clicked.connect(self._toggle_gesture_control)
 
         # Clipboard panel (child of central widget, bottom-center)
         self._clipboard_panel = ClipboardPanel(self.centralWidget())
@@ -489,6 +497,21 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._update_connectors)
         QTimer.singleShot(250, self._start_boot)
 
+    def _position_gesture_status(self) -> None:
+        """Keep the hand-control state and stop/start action in the main HUD."""
+        button = getattr(self, "_gesture_status_btn", None)
+        if button is None:
+            return
+        cw = self.centralWidget()
+        if cw is None:
+            return
+        button.adjustSize()
+        right = getattr(self, "_right_panel", None)
+        right_width = right.width() if right is not None else 0
+        x = max(12, cw.width() - right_width - button.width() - 18)
+        button.move(x, 58)
+        button.raise_()
+
     def _show_camera_frame(self, img_bytes: bytes):
         """Slot — display camera preview overlay (main thread)."""
         if self._gesture_camera_active:
@@ -502,11 +525,7 @@ class MainWindow(QMainWindow):
             cw.height() - ph - 28,
             pw, ph,
         )
-        if hasattr(self, "_gesture_stop_btn"):
-            self._gesture_stop_btn.adjustSize()
-            self._gesture_stop_btn.move(cw.width() - self._gesture_stop_btn.width() - 18, 58)
-            if self._gesture_camera_active:
-                self._gesture_stop_btn.raise_()
+        self._position_gesture_status()
 
     # --- Live camera stream and Eidak backdrop ------------------------------
     def _on_cam_stream(self, start: bool) -> None:
@@ -530,6 +549,8 @@ class MainWindow(QMainWindow):
 
     def _on_gesture_camera(self, active: bool) -> None:
         self._gesture_camera_active = bool(active)
+        self._gesture_camera_ready = False
+        self._refresh_gesture_button()
         root = self.centralWidget()
         if isinstance(root, HudRoot):
             root.set_camera_background_enabled(self._gesture_camera_active)
@@ -538,13 +559,12 @@ class MainWindow(QMainWindow):
             self._cam_preview.hide()
             self._cam_stop.set()
             self._hud_cam_stack.setCurrentIndex(0)
-            self._gesture_stop_btn.show()
-            self._gesture_stop_btn.raise_()
         else:
-            self._gesture_stop_btn.hide()
             if self._gesture_preview_was_visible:
                 self._cam_preview.show()
             self._gesture_preview_was_visible = False
+        self._position_gesture_status()
+        self._gesture_status_btn.raise_()
 
     def _on_gesture_camera_frame(self, data: bytes) -> None:
         px = QPixmap()
@@ -552,9 +572,81 @@ class MainWindow(QMainWindow):
             root = self.centralWidget()
             if isinstance(root, HudRoot):
                 root.set_camera_frame(px)
+                if not self._gesture_camera_ready:
+                    self._gesture_camera_ready = True
+                    self._refresh_gesture_button()
 
     def _set_gesture_camera_stop_callback(self, callback) -> None:
         self._gesture_camera_stop_callback = callback if callable(callback) else None
+
+    def _refresh_gesture_button(self) -> None:
+        if self._gesture_command_pending:
+            drawer_text = ("◌  STARTING GESTURES" if self._gesture_pending_action == "start"
+                           else "◌  STOPPING GESTURES")
+            status_text = ("◌  GESTURES STARTING…" if self._gesture_pending_action == "start"
+                           else "◌  GESTURES STOPPING…")
+            drawer_style = self._BTN_DIM
+            status_style = f"color: {C.TEXT}; background: rgba(5, 14, 24, 230); border: 1px solid {C.BORDER_B}; border-radius: 8px; padding: 6px 10px;"
+        elif self._gesture_camera_active and not self._gesture_camera_ready:
+            drawer_text, status_text = "◌  CAMERA STARTING…", "◌  GESTURES STARTING…"
+            drawer_style = self._BTN_DIM
+            status_style = f"color: {C.TEXT}; background: rgba(5, 14, 24, 230); border: 1px solid {C.BORDER_B}; border-radius: 8px; padding: 6px 10px;"
+        elif self._gesture_camera_active:
+            drawer_text, status_text = "✋  STOP HAND GESTURE", "✋  GESTURES ON  ·  STOP"
+            drawer_style = self._BTN_PRI
+            status_style = f"color: {C.GREEN}; background: rgba(0, 24, 14, 235); border: 1px solid {C.GREEN_D}; border-radius: 8px; padding: 6px 10px;"
+        else:
+            drawer_text, status_text = "🖐  START HAND GESTURE", "🖐  GESTURES OFF  ·  START"
+            drawer_style = self._BTN_PRI
+            status_style = f"color: {C.PRI}; background: rgba(5, 14, 24, 230); border: 1px solid {C.PRI}; border-radius: 8px; padding: 6px 10px;"
+        if hasattr(self, "_gesture_btn"):
+            self._gesture_btn.setText(drawer_text)
+            self._gesture_btn.setStyleSheet(drawer_style)
+            self._gesture_btn.setEnabled(not self._gesture_command_pending)
+        if hasattr(self, "_gesture_status_btn"):
+            self._gesture_status_btn.setText(status_text)
+            self._gesture_status_btn.setStyleSheet(status_style)
+            self._gesture_status_btn.setEnabled(not self._gesture_command_pending)
+            self._position_gesture_status()
+
+    def request_gesture_autostart(self) -> None:
+        """Queue the built-in gesture service start on the Qt thread."""
+        self._gesture_autostart_sig.emit()
+
+    def _auto_start_gesture_control(self) -> None:
+        if self._gesture_camera_active or self._gesture_command_pending:
+            return
+        self._run_gesture_control("start")
+
+    def _toggle_gesture_control(self) -> None:
+        if self._gesture_command_pending:
+            return
+        action = "stop" if self._gesture_camera_active else "start"
+        self._run_gesture_control(action)
+
+    def _run_gesture_control(self, action: str) -> None:
+        runner = self._gesture_tool_runner
+        if not callable(runner):
+            self._log_sig.emit("SYS: Built-in gesture control is waiting for the AI Agent runtime.")
+            return
+        self._gesture_command_pending = True
+        self._gesture_pending_action = action
+        self._refresh_gesture_button()
+
+        def work():
+            try:
+                result = runner(action, "mouse")
+            except Exception as exc:
+                result = f"Could not {action} hand gesture control: {exc}"
+            self._gesture_tool_result_sig.emit(action, str(result or "Done."))
+
+        threading.Thread(target=work, daemon=True, name="gesture-ui-command").start()
+
+    def _on_gesture_tool_result(self, action: str, result: str) -> None:
+        self._gesture_command_pending = False
+        self._gesture_pending_action = ""
+        self._refresh_gesture_button()
+        self._log_sig.emit(f"SYS: {result}")
 
     def _request_gesture_camera_stop(self) -> None:
         callback = self._gesture_camera_stop_callback
@@ -1253,6 +1345,7 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._fit_side_columns()
         cw = self.centralWidget()
+        self._position_gesture_status()
         for ov in self._popups():
             if ov.isVisible():
                 self._fit_popup(ov)
@@ -1804,6 +1897,12 @@ class MainWindow(QMainWindow):
                 button.setStyleSheet(style)
             lay.addWidget(button)
             return button
+
+        self._gesture_btn = _row(
+            QPushButton("🖐  START HAND GESTURE"), self._BTN_PRI)
+        self._gesture_btn.setToolTip(
+            "Toggle the built-in hand controller. Its live camera appears behind the AI Agent interface.")
+        self._gesture_btn.clicked.connect(self._toggle_gesture_control)
 
         fs_btn = _row(QPushButton("⛶  FULLSCREEN  [F11]"), self._BTN_DIM)
         fs_btn.clicked.connect(self._toggle_fullscreen)

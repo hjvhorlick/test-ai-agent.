@@ -689,9 +689,11 @@ class JarvisLive:
 
         # Plugins must not collide with either an inline tool or a discovered action.
         _core_names = _inline_names | self._action_registry.names()
+        from core.paths import data as _app_data
         self._plugin_registry = discover_plugins(
             plugins_dir=_base_dir / "plugins",
             core_tool_names=_core_names,
+            extra_dirs=[_app_data("custom_plugins")],
             # Console gets the full boot transcript; the activity log gets only
             # what the user has to know about. Every plugin loading correctly is
             # the expected case and does not belong in their conversation.
@@ -717,6 +719,7 @@ class JarvisLive:
         # through run_in_executor from its own side.
         self.ui.tool_catalog = self._tool_catalog
         self.ui.run_tool     = self._run_tool_for_plugin
+        self.ui.start_gesture_control_on_boot()
 
         # Background tasks (core/tasks). Attached once request_say exists, so a
         # finished task can speak; attaching is also what resumes any task a

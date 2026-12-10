@@ -1,0 +1,99 @@
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "**.py"
+      - "requirements.txt"
+      - "models/**"
+      - "config/jarvis.ico"
+      - "LICENSE"
+      - "readme.md"
+      - "packaging/windows/**"
+      - ".github/workflows/windows-installer.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**.py"
+      - "requirements.txt"
+      - "models/**"
+      - "config/jarvis.ico"
+      - "LICENSE"
+      - "readme.md"
+      - "packaging/windows/**"
+      - ".github/workflows/windows-installer.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build AI Agent installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download source to a Windows-safe workspace
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "ai-agent-source.tar.gz"
+          $source = Join-Path $env:RUNNER_TEMP "ai-agent-source"
+          Invoke-WebRequest -Uri "https://codeload.github.com/$env:REPOSITORY/tar.gz/$env:SOURCE_SHA" -OutFile $archive
+          New-Item -ItemType Directory -Force -Path $source | Out-Null
+          tar.exe -xzf $archive -C $source --strip-components=1
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract source archive." }
+
+      - name: Set up 64-bit Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: choco install innosetup gh --yes --no-progress
+
+      - name: Build installer
+        shell: cmd
+        working-directory: ${{ runner.temp }}\ai-agent-source
+        run: packaging\windows\build_installer.bat
+
+      - name: Verify installer exists
+        shell: pwsh
+        working-directory: ${{ runner.temp }}\ai-agent-source
+        run: |
+          $installer = Get-Item "dist/AIAgentSetup.exe" -ErrorAction Stop
+          if ($installer.Length -lt 1MB) {
+            throw "Installer is unexpectedly small ($($installer.Length) bytes)."
+          }
+          Write-Host "Built $($installer.FullName) ($([math]::Round($installer.Length / 1MB, 1)) MiB)"
+
+      - name: Publish direct setup-file download
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 2 && github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        working-directory: ${{ runner.temp }}\ai-agent-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TARGET: ${{ github.event.pull_request.base.sha }}
+        run: |
+          gh release view v1.0.2 --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload v1.0.2 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create v1.0.2 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --title "AI Agent 1.0.2" --notes "Windows installer for AI Agent. Built by the Windows GitHub Actions workflow." --target $env:RELEASE_TARGET
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish the GitHub Release asset." }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Agent-Windows-Installer
+          path: ${{ runner.temp }}\ai-agent-source\dist\AIAgentSetup.exe
+          if-no-files-found: error
+          retention-days: 30
