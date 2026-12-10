@@ -11,22 +11,20 @@ engines before making the installer. Since it contains browser engines and
 computer-vision dependencies, the installer will be substantially larger than
 a source-only app download.
 
-The gesture controller uses Eidak's vendored engine and AI Agent's bundled Python runtime.
-When started through Jarvis, its camera is owned by the gesture controller and
-its processed frames are delivered into the full AI Agent interface background layer as a
-dimmed live backdrop. The AI Agent interface remains in front, including a
-foreground stop control. No separate Eidak camera window is opened, and the
-normal AI Agent camera preview is stopped before gesture capture starts so the
-webcam is never opened by two AI Agent streams at once. This is an in-app camera
-backdrop, not a transparent desktop overlay. Configuration and logs are kept
+The hand-gesture controller is a built-in part of the AI Agent screen, using
+Eidak's bundled engine and the same private Python runtime. It starts
+automatically when the assistant runtime is ready, in mouse mode. Its processed
+camera frames appear as a dimmed live backdrop **behind the AI Agent interface**;
+no separate Eidak window is opened and frames are processed locally. A persistent
+gesture status/start/stop control stays visible at the top-right of the main HUD.
+The normal AI Agent camera preview is stopped before gesture capture starts, so
+the two camera streams do not compete. Configuration and diagnostics are kept
 under `config\\gesture_control\\` in the per-user app data folder.
 
-Use **Controls → Start Hand Gesture** to open the live camera backdrop and turn
-on mouse control, or ask Jarvis to start it in mouse or media mode. Stop it with
-the foreground HUD control, the Controls button, or by asking Jarvis. The plugin
-is listed in **Plugins** and should be ON; no separate Eidak window is required. The installer is per-user and
-requires no administrator rights. On first launch, Jarvis still needs the user's
-Gemini API key and normal Windows webcam/microphone permissions. Validate the
-finished installer and camera interaction on Windows 10/11 with a real webcam
-before distributing it. This Linux workspace cannot build or smoke-test the
-Windows installer.
+The control remains available in **Controls** as well. It is marked **BUILT IN**
+in **Plugins** and cannot be disabled there; use the always-visible HUD control
+to stop or restart it. Because mouse mode can move and click the system pointer,
+keep the visible status control in reach. AI Agent still needs its normal setup
+and Windows webcam permissions; if the camera cannot open, the interface leaves
+the gesture control OFF and logs the startup failure. The installer is per-user
+and needs no administrator rights.

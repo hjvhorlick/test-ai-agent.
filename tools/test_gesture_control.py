@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import textwrap
 import unittest
 import sys
 from pathlib import Path
@@ -26,6 +27,32 @@ class GestureControlBridgeTests(unittest.TestCase):
         self.old_state_dir = bridge._STATE_DIR
         bridge._STATE_DIR = Path(self.temp.name)
         self.addCleanup(setattr, bridge, "_STATE_DIR", self.old_state_dir)
+
+    def test_builtin_gesture_service_is_always_available(self):
+        from core.plugin_loader import discover_plugins
+        import tempfile
+
+        source = textwrap.dedent('''\
+        PLUGIN = {
+            "name": "gesture_control",
+            "description": "Built-in hand gesture service.",
+            "parameters": {"type": "OBJECT", "properties": {}},
+            "always_on": True,
+        }
+        def run(parameters):
+            return "gesture service ready"
+        ''')
+        with tempfile.TemporaryDirectory() as tmp:
+            plugins_dir = Path(tmp) / "plugins"
+            plugins_dir.mkdir()
+            (plugins_dir / "always_on_demo.py").write_text(source, encoding="utf-8")
+            with patch("core.plugin_loader.get_plugin_enabled", return_value=False):
+                registry = discover_plugins(plugins_dir, set(), logger=lambda _msg: None)
+                row = registry.list_for_ui()[0]
+                self.assertTrue(row["builtin"])
+                self.assertTrue(row["enabled"])
+                self.assertEqual(registry.run("gesture_control", {}), "gesture service ready")
+                self.assertEqual(registry.get_tool_declarations()[0]["name"], "gesture_control")
 
     def test_status_when_not_running(self):
         self.assertEqual(bridge.run({"action": "status"}), "Eidak gesture control is not running.")

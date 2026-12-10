@@ -14,12 +14,13 @@ from core.paths import app_dir
 PLUGIN = {
     "name": "gesture_control",
     "description": (
-        "Start, stop, or check the status of Eidak webcam hand-gesture control. "
-        "Start it only on explicit user action (the Controls button or a direct "
-        "request): in mouse mode it moves and clicks the system pointer, so the "
-        "user should keep the AI Agent interface visible; the live camera appears as its "
-        "dimmed central backdrop with a foreground stop control. Stop immediately when asked."
+        "Built-in AI Agent hand-gesture control. It starts automatically in mouse "
+        "mode when the app runtime is ready, shows camera frames as the dimmed "
+        "backdrop behind the AI Agent interface, and keeps a visible gesture status/stop "
+        "control on the main screen. The user can stop or restart it there; stop "
+        "immediately when asked. Mouse mode moves and clicks the system pointer."
     ),
+    "always_on": True,
     "parameters": {
         "type": "OBJECT",
         "properties": {
@@ -38,7 +39,7 @@ PLUGIN = {
     },
     "behavior": "NON_BLOCKING",
     "tier": "extra",
-    "brief": "Start/stop/status Eidak webcam gesture control on explicit request.",
+    "brief": "Built-in gesture control; auto-starts with the app and has an on-screen stop control.",
 }
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -120,8 +121,14 @@ def _run_integrated_worker(mode: str, ui, state_path: Path, stop_file: Path,
             "_show_window": False,
             "_control_hint": "GESTURE CONTROL ACTIVE  ·  click the top-right stop control",
         })
-        engine.run(cfg)
-    except Exception:
+        result = engine.run(cfg)
+        if result and not stop_event.is_set():
+            ui.write_log("SYS: Hand-gesture camera could not start. Check Windows camera privacy permission and config/gesture_control/eidak.log.")
+    except Exception as exc:
+        try:
+            ui.write_log(f"SYS: Hand-gesture startup failed: {exc}. See config/gesture_control/eidak.log.")
+        except Exception:
+            pass
         try:
             with (_STATE_DIR / "eidak.log").open("a", encoding="utf-8") as log:
                 import traceback

@@ -82,11 +82,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TARGET: ${{ github.event.pull_request.base.sha }}
         run: |
-          gh release view v1.0.1 --repo $env:GITHUB_REPOSITORY *> $null
+          gh release view v1.0.2 --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload v1.0.1 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --clobber
+            gh release upload v1.0.2 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --clobber
           } else {
-            gh release create v1.0.1 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --title "AI Agent 1.0.1" --notes "Windows installer for AI Agent. Built by the Windows GitHub Actions workflow." --target $env:RELEASE_TARGET
+            gh release create v1.0.2 "dist/AIAgentSetup.exe" --repo $env:GITHUB_REPOSITORY --title "AI Agent 1.0.2" --notes "Windows installer for AI Agent. Built by the Windows GitHub Actions workflow." --target $env:RELEASE_TARGET
           }
           if ($LASTEXITCODE -ne 0) { throw "Could not publish the GitHub Release asset." }
 

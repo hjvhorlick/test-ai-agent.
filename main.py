@@ -719,6 +719,7 @@ class JarvisLive:
         # through run_in_executor from its own side.
         self.ui.tool_catalog = self._tool_catalog
         self.ui.run_tool     = self._run_tool_for_plugin
+        self.ui.start_gesture_control_on_boot()
 
         # Background tasks (core/tasks). Attached once request_say exists, so a
         # finished task can speak; attaching is also what resumes any task a

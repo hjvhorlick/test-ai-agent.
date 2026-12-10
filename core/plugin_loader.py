@@ -74,6 +74,7 @@ class PluginRecord:
     builtin: bool = False
     user_created: bool = False
     source_path: str = ""
+    always_on: bool = False
 
 
 class PluginRegistry:
@@ -88,11 +89,14 @@ class PluginRegistry:
         # which keeps every existing single-sink caller working unchanged.
         self._notify = notify or (lambda _msg: None)
 
+    def _enabled(self, name: str, rec: PluginRecord) -> bool:
+        return rec.always_on or get_plugin_enabled(name, default=not rec.user_created)
+
     # -- called by main.py at LiveConnectConfig build time --
     def get_tool_declarations(self) -> list[dict]:
         decls = []
         for name, rec in self._plugins.items():
-            if get_plugin_enabled(name, default=not rec.user_created):
+            if self._enabled(name, rec):
                 decl = {
                     "name": rec.name,
                     "description": rec.description,
@@ -123,7 +127,7 @@ class PluginRegistry:
         rec = self._plugins.get(name)
         if rec is None or not rec.valid:
             return f"Plugin '{name}' is not available."
-        if not get_plugin_enabled(name, default=not rec.user_created):
+        if not self._enabled(name, rec):
             return f"The '{name}' plugin is currently disabled."
         try:
             return _call_run(rec.run, parameters, player, session_memory) or "Done."
@@ -143,7 +147,7 @@ class PluginRegistry:
         seen: set[str] = set()
         out: list[dict] = []
         for name, rec in self._plugins.items():
-            if not rec.settings or not get_plugin_enabled(name, default=not rec.user_created):
+            if not rec.settings or not self._enabled(name, rec):
                 continue
             ns = rec.settings.get("namespace") or rec.name
             if ns in seen:
@@ -169,10 +173,10 @@ class PluginRegistry:
                 "file": rec.file,
                 "valid": rec.valid,
                 "error": rec.error,
-                "builtin": rec.builtin,
+                "builtin": rec.builtin or rec.always_on,
                 "user_created": rec.user_created,
                 "source_path": rec.source_path,
-                "enabled": get_plugin_enabled(rec.name, default=not rec.user_created) if rec.valid else False,
+                "enabled": self._enabled(rec.name, rec) if rec.valid else False,
             })
         return out
 
@@ -229,7 +233,8 @@ def _validate(module, filename: str) -> PluginRecord:
                          behavior=_opt_upper(plugin_meta.get("behavior"), _BEHAVIORS),
                          scheduling=_opt_upper(plugin_meta.get("scheduling"), _SCHEDULING),
                          tier=_opt_tier(plugin_meta.get("tier")),
-                         brief=_opt_text(plugin_meta.get("brief")))
+                         brief=_opt_text(plugin_meta.get("brief")),
+                         always_on=plugin_meta.get("always_on") is True)
 
 
 # The app's own top-level packages. Named explicitly rather than only probed on
@@ -361,6 +366,8 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
 
             rec = _validate(module, path.name)
             rec.user_created = user_created
+            if user_created:
+                rec.always_on = False
 
             if rec.valid and rec.name in core_tool_names:
                 rec = PluginRecord(name=rec.name, file=path.name, builtin=True,

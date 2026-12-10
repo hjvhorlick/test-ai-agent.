@@ -259,6 +259,10 @@ class JarvisUI:
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
 
+    def start_gesture_control_on_boot(self) -> None:
+        """Start the integrated hand controller once JarvisLive has wired tools."""
+        self._win.request_gesture_autostart()
+
     def _run_gesture_control_tool(self, action: str, mode: str = "mouse") -> str:
         """Run the discovered gesture plugin for the visible Controls button."""
         runner = getattr(self, "run_tool", None)
