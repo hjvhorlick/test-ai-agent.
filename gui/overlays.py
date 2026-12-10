@@ -530,8 +530,9 @@ class PluginManagerOverlay(QWidget):
         lay.addWidget(sep)
 
         if not plugins:
-            empty = QLabel("No plugins found in /plugins.")
+            empty = QLabel("No plugins installed. Ask AI Agent to learn a reusable skill; generated skills appear here OFF after restart.")
             empty.setFont(hud_font(8))
+            empty.setWordWrap(True)
             empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
             lay.addWidget(empty)
 
@@ -580,10 +581,15 @@ class PluginManagerOverlay(QWidget):
         row = QHBoxLayout(); row.setSpacing(6)
 
         label_text = p["name"] if p["valid"] else f"{p['name']}  (⚠ {p['file']})"
+        if p.get("user_created") and p["valid"]:
+            label_text += "  ·  CUSTOM"
         lbl = QLabel(label_text)
         lbl.setFont(hud_font(8))
         lbl.setStyleSheet(f"color: {C.TEXT if p['valid'] else C.TEXT_DIM}; background: transparent;")
-        lbl.setToolTip(p["description"] if p["valid"] else p["error"])
+        tip = p["description"] if p["valid"] else p["error"]
+        if p.get("user_created"):
+            tip += "\nAI-generated custom skill. Review its source before enabling: " + p.get("source_path", "")
+        lbl.setToolTip(tip)
         lbl.setWordWrap(False)
         row.addWidget(lbl, stretch=1)
 
@@ -612,7 +618,9 @@ class PluginManagerOverlay(QWidget):
         else:
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._style_toggle(btn, p["enabled"])
-            btn.clicked.connect(lambda _, name=p["name"], b=btn: self._toggle(name, b))
+            btn.clicked.connect(lambda _, name=p["name"], b=btn,
+                                default=not p.get("user_created", False):
+                                self._toggle(name, b, default))
         row.addWidget(btn)
         return row
 
@@ -636,9 +644,9 @@ class PluginManagerOverlay(QWidget):
                 QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
             """)
 
-    def _toggle(self, name: str, btn: QPushButton):
+    def _toggle(self, name: str, btn: QPushButton, default: bool = True):
         from memory.config_manager import get_plugin_enabled, save_plugin_enabled
-        new_val = not get_plugin_enabled(name)
+        new_val = not get_plugin_enabled(name, default=default)
         save_plugin_enabled(name, new_val)
         self._style_toggle(btn, new_val)
 
